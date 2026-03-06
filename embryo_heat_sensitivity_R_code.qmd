@@ -1,0 +1,1883 @@
+---
+title: "embryo_heat_sensitivity"
+author: "Joelle Zürcher"
+date: "19-01-2026"
+format: html
+editor: visual
+---
+
+```{r}
+#| echo: false
+2 * 2
+```
+
+The `echo: false` option disables the printing of code (only output is displayed).
+
+## Loading Packages
+
+```{r}
+pacman::p_load(
+  tidyverse,
+  readxl, #read_excel function
+  dplyr  #
+  ) 
+```
+
+# Excel Data
+
+## Preparing Dataset
+```{r}
+# Load data
+data <- read_excel("/Users/joelle/Desktop/University/MSc Thesis/Data/full_data_entry_zebrafish_TDT.xlsx")
+
+# Filter lines
+data <- filter(data, Exclude == "no") 
+                # only lines marked no in the coloumn "Exclude" are used
+
+# Converting chr into num
+data <- data %>% #pipe = takes dataset and gives it to the next function
+  mutate(  # changing structure of my tabel
+    across(  # defining multiple coloumns that undergo a command
+      c(Duration_exposure_minutes,  # c = making a list of the coloumns
+        starts_with("N_"), 
+        matches("^(Hatching|Mortality)_day_\\d+")),  # matches = finds all coloumns that start with that
+      ~ as.numeric(as.character(.))
+    )            # ~ signals a formel that should be applied to all the selected coloumns 
+  )              # as.character(.) puts everything into charactes so there will not be confused for R
+                 # as.numeric(...) puts everythig into numbers
+ 
+
+```
+
+
+## Calculating Survival rate
+```{r}
+data_plot <- data %>%
+  mutate(
+    # summing up all coloumns that are called Mortality_day_X_time
+    # $ ignores the _N_larvae or _N_eggs at the end
+    n_mortality_total = rowSums(
+      across(matches("^Mortality_day_\\d+_(morning|afternoon)$")), 
+      na.rm = TRUE
+    ),
+    
+    # calculating survival rate
+    survival_rate = (N_total - n_mortality_total) / N_total
+  )
+
+
+
+
+
+# checking if there are impossible values (z.B. survival_rate < 0)
+        #summary(data_plot$survival_rate)
+
+# shows lines where something is wrong
+        #data_plot %>% filter(survival_rate < 0) %>% select(N_total, n_mortality_total)
+
+# showing in what line the mistake is
+        #which(data_plot$survival_rate < 0)
+```
+
+# Plots
+
+## Plot time of exposure 
+```{r}
+ggplot(data_plot, aes(x = Temperature_assay, y = survival_rate, color = as.factor(Duration_exposure_minutes))) +
+  # 1. to see all data points (slightly moved to the side no overapping)
+  geom_jitter(width = 0.2, height = 0.02, alpha = 0.5) +
+  
+  # 2. log curve (S-Kurve), typical for death rates
+  geom_smooth(method = "glm", method.args = list(family = "binomial"), se = FALSE) +
+  
+  # 3. Design and lables
+  scale_y_continuous(labels = scales::percent, limits = c(0, 1)) +
+  labs(
+    title = "Thermal Death Time (TDT)",
+    subtitle = "Heatstress on Zebrafish Embryo",
+    x = "Test-Temperatur (°C)",
+    y = "Survival",
+    color = "Time (min)"
+  ) +
+  theme_minimal()
+```
+```{r}
+ggplot(data = data_plot %>% filter(Temperature_assay > 38 & Temperature_assay <= 43), 
+       aes(x = Temperature_assay, y = survival_rate, color = as.factor(Duration_exposure_minutes))) +
+  
+  # 1. Datenpunkte (jittered)
+  geom_jitter(width = 0.1, height = 0.02, alpha = 0.5) +
+  
+  # 2. Logistische Regression (S-Kurve) für den Stressbereich
+  geom_smooth(method = "glm", method.args = list(family = "binomial"), se = FALSE) +
+  
+  # 3. Achsen-Fokus und Beschriftung
+  scale_y_continuous(labels = scales::percent, limits = c(0, 1)) +
+  scale_x_continuous(breaks = seq(39, 43, by = 0.5)) +
+  coord_cartesian(xlim = c(39, 43)) +
+  
+  labs(
+    title = "Thermal Death Time (TDT) - High Stress Zone",
+    subtitle = "Survival curves for temperatures > 38°C",
+    x = "Test-Temperatur (°C)",
+    y = "Survival (%)",
+    color = "Exposure (min)"
+  ) +
+  theme_minimal()
+```
+
+
+
+## Boxplot (qick overview) survival rate of lifestages
+
+```{r}
+ggplot(data_plot, aes(x = Life_stage, y = survival_rate, fill = Life_stage)) +
+  geom_boxplot(alpha = 0.7, outlier.shape = NA) +
+  geom_jitter(width = 0.2, alpha = 0.3) + # true data points
+  labs(
+    title = "Heat resistance in different life stages",
+    x = "life stages (hours post fertilization)",
+    y = "survival",
+    fill = "life stage"
+  ) +
+  theme_minimal()
+```
+## Faced-grid (for each life stage)
+
+```{r}
+# plot
+ggplot(data_plot, aes(x = Temperature_assay, y = survival_rate, color = Life_stage)) +
+  geom_point(alpha = 0.4) +
+  geom_smooth(method = "glm", method.args = list(family = "binomial"), se = FALSE) +
+  # for every life stage a different window
+  facet_wrap(~ Life_stage) + 
+  scale_y_continuous(labels = scales::percent) +
+  labs(
+    title = "temperature tolerance curve per life stage",
+    x = "temperatur (°C)",
+    y = "survival (%)"
+  ) +
+  theme_light() +
+  theme(legend.position = "none") # legend are over each box
+
+
+```
+
+## Heatmap (danger-check)
+```{r}
+# runden der Temperaturen
+data_summary <- data_plot %>%
+  mutate(
+    # Die Formel rundet auf das nächste Vielfache von 0.5
+    Temp_rounded = round(Temperature_assay * 2) / 2
+  ) %>%
+  group_by(Life_stage, Temp_rounded) %>%
+  summarise(mean_survival = mean(survival_rate, na.rm = TRUE), .groups = "drop")
+
+
+# calculate the average per group
+ggplot(data_summary, aes(x = Temp_rounded, y = Life_stage, fill = mean_survival)) +
+  geom_tile(color = "white", size = 0.5) +
+  # Farben von Rot (Tod) über Gelb zu Grün (Überleben)
+  scale_fill_gradient2(
+    low = "#D7191C", mid = "#FFFFBF", high = "#1A9641", 
+    midpoint = 0.5, 
+    labels = scales::percent
+  ) +
+  # Hier stellst du die Ticks auf der X-Achse ein
+  scale_x_continuous(
+    breaks = seq(min(data_summary$Temp_rounded), max(data_summary$Temp_rounded), by = 0.5)
+  ) +
+  labs(
+    title = "Heatmap: Survival per Life Stage",
+    x = "Temperature (°C)",
+    y = "Life Stage",
+    fill = "Survival Rate"
+  ) +
+  theme_minimal()
+```
+
+## Heatmap excluding the controls
+```{r}
+ggplot(data_summary, aes(x = Temp_rounded, y = Life_stage, fill = mean_survival)) +
+  geom_tile(color = "white", size = 0.5) +
+  scale_fill_gradient2(
+    low = "#D7191C", mid = "#FFFFBF", high = "#1A9641", 
+    midpoint = 0.5, 
+    labels = scales::percent
+  ) +
+  # Wir definieren hier die Schritte der Skala
+  scale_x_continuous(
+    breaks = seq(39, 42.5, by = 0.5)
+  ) +
+  # HIER wird der Zoom gesetzt (alle Werte außerhalb werden ausgeblendet)
+  coord_cartesian(xlim = c(39, 42.5)) +
+  labs(
+    title = "Heatmap: High Temperature Stress Zone",
+    subtitle = "Excluding controls at 28°C for better resolution",
+    x = "Temperature (°C)",
+    y = "Life Stage",
+    fill = "Survival Rate"
+  ) +
+  theme_minimal()
+```
+
+## Interaction Plot (li)
+```{r}
+ggplot(data_plot, aes(x = Temperature_assay, y = survival_rate, color = Life_stage)) +
+  # Wir nutzen stat_summary, um den Mittelwert pro Temperatur zu verbinden
+  stat_summary(fun = mean, geom = "line", size = 1.2) +
+  stat_summary(fun = mean, geom = "point", size = 3) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(title = "direct comparison between life stages",
+       x = "temperatur (°C)",
+       y = "average survival (%)",
+       color = "life stage") +
+  theme_classic()
+```
+
+## TDT plot
+```{r}
+# prep data
+data_ttd <- data %>%
+  pivot_longer(
+    cols = matches("^Mortality_day_\\d+_(morning|afternoon)$"),
+    names_to = "time_point",
+    values_to = "deaths"
+  ) %>%
+  mutate(
+    # Wir wandeln die Zeitpunkte in Stunden um (grob geschätzt)
+    time_hours = case_when(
+      time_point == "Mortality_day_1_morning"   ~ 12,
+      time_point == "Mortality_day_1_afternoon" ~ 24,
+      time_point == "Mortality_day_2_morning"   ~ 36,
+      time_point == "Mortality_day_2_afternoon" ~ 48,
+      time_point == "Mortality_day_3_morning"   ~ 60,
+      time_point == "Mortality_day_3_afternoon" ~ 72
+    )
+  ) %>%
+  # Wir filtern nur die Fälle, wo wirklich Fische gestorben sind
+  filter(deaths > 0)
+
+# plot
+ggplot(data_ttd, aes(x = Temperature_assay, y = time_hours, color = Life_stage)) +
+  # Wir nehmen den Mittelwert der Zeit bis zum Tod für jede Temperatur
+  stat_summary(fun = mean, geom = "line", size = 1.2) +
+  stat_summary(fun = mean, geom = "point", size = 3) +
+  # Optional: Logarithmische Y-Achse, falls die Kurven sehr steil sind
+  scale_y_log10(breaks = c(12, 24, 36, 48, 60, 72)) +
+  coord_cartesian(xlim = c(39, 42.5)) +
+  labs(
+    title = "Thermal Death Time (TDT) Curves",
+    x = "Temperature (°C)",
+    y = "Time to Death (Hours, log scale)",
+    color = "Life Stage"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+# 1. Daten reinigen: Nur Zeiten > 0 und keine NAs zulassen
+tdt_clean <- data_plot %>%
+  filter(!is.na(Duration_exposure_minutes), 
+         Duration_exposure_minutes > 0,
+         !is.na(Temperature_assay))
+
+# 2. Modell erneut berechnen (jetzt mit den sauberen Daten)
+fit <- lm(log10(Duration_exposure_minutes) ~ Temperature_assay * Life_stage, data = tdt_clean)
+
+# 3. Raster für Vorhersage erstellen
+pred_df <- expand.grid(
+  Temperature_assay = seq(min(tdt_clean$Temperature_assay), 
+                          max(tdt_clean$Temperature_assay), 
+                          length.out = 100),
+  Life_stage = levels(tdt_clean$Life_stage)
+)
+
+# 4. Vorhersagen berechnen
+preds <- predict(fit, newdata = pred_df, se.fit = TRUE)
+pred_df$Duration_exposure_minutes <- 10^preds$fit
+pred_df$lower <- 10^(preds$fit - 1.96 * preds$se.fit)
+pred_df$upper <- 10^(preds$fit + 1.96 * preds$se.fit)
+
+# 5. Plotten (wir nutzen tdt_clean statt data_plot)
+ggplot() +
+  geom_jitter(data = tdt_clean,
+              aes(x = Temperature_assay, y = Duration_exposure_minutes, color = Life_stage),
+              width = 0.1, height = 0, size = 2.5, alpha = 0.6) +
+  geom_ribbon(data = pred_df,
+              aes(x = Temperature_assay, ymin = lower, ymax = upper, fill = Life_stage),
+              alpha = 0.15, show.legend = FALSE) +
+  geom_line(data = pred_df,
+            aes(x = Temperature_assay, y = Duration_exposure_minutes, color = Life_stage),
+            size = 1.2) +
+  geom_hline(yintercept = 1, linetype = "dashed", color = "grey40") +
+  scale_y_log10(breaks = c(1, 2, 5, 10, 30, 60)) +
+  labs(title = "TDT Analysis: Life Stage Comparison",
+       x = "Assay temperature (°C)",
+       y = "Time to death (min, log10 scale)",
+       color = "Life Stage") +
+  theme_classic()
+```
+
+# Picolog Data
+
+## 1h 2025-11-17
+
+```{r}
+# Read in Data
+
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/1W_1h.csv")
+
+temp <- temp %>%
+  rename(
+    Time = "...1",
+    C1  = "C1 Ave. (C)",
+    C2  = "C2 Ave. (C)",
+    C3  = "C3 Ave. (C)",
+    C9  = "C9 Ave. (C)",
+    C10 = "C10 Ave. (C)",
+    # Angenommen, im CSV heißt die Spalte "Cooling bath Ave. (C)"
+    CTR1 = "Cooling bath Ave. (C)" 
+  ) %>%
+  mutate(
+    Time = ymd_hms(Time) + hours(1),
+    # Hier duplizierst du den Wert für beide CTR-Kanäle
+    CTR2 = CTR1
+  )
+
+# Prüfen, ob CTR1 und CTR2 identisch sind
+all.equal(temp$CTR1, temp$CTR2)
+
+# Filter (start- and end- point)
+temp <- temp %>% filter(Time >= ymd_hms("2025-11-17 10:31:16")) #define starting point 
+
+end_times <- list(
+  C1  = ymd_hms("2025-11-17 11:35:06"), # there is still a hick!
+  C2  = ymd_hms("2025-11-17 14:32:25"),
+  C3 = ymd_hms("2025-11-17 14:32:25"), 
+  C9 = ymd_hms("2025-11-17 14:32:25"),
+  C10 = ymd_hms("2025-11-17 13:31:35")
+)
+
+temp <- temp %>%
+  mutate(C1 = ifelse(Time >= ymd_hms("2025-11-17 10:54:03") & 
+                     Time <= ymd_hms("2025-11-17 10:55:07"), 
+                     NA_real_, C1))
+
+# Trim (change to Na and not delete)
+temp <- temp %>%
+  mutate(
+    across(
+      all_of(names(end_times)),
+      ~ ifelse(Time > end_times[[cur_column()]], NA_real_, .)
+    )
+  )
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_1h_17_11 <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+```
+
+## 1h 2025-11-17 cooling bath
+
+```{r}
+# Read in Data
+
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/1W_1h_cooling_bath.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         CTR = "Cooling bath Ave. (C)"
+)%>%
+  mutate(Time = ymd_hms(Time)+hours(1)) 
+
+temp <- temp %>% 
+  filter(Time >= ymd_hms("2025-11-17 10:31:16") & 
+         Time <= ymd_hms("2025-11-19 16:33:21"))
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  # Hier legen wir den sichtbaren Bereich der Y-Achse fest
+  coord_cartesian(ylim = c(25, 29)) + 
+  # Optional: Ticks für jedes Grad setzen
+  scale_y_continuous(breaks = seq(25, 29, by = 1)) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_1h_17_11_Cool <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+
+
+
+# 20 Nov 2025 15:26:19 low on water till the end 
+
+```
+
+
+
+## 48h 2025-11-19
+
+```{r}
+# Read in Data
+
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/1W_48h.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         C1 = "C1 Ave. (C)",
+         C2 = "C2 Ave. (C)",
+         C3 = "C3 Ave. (C)",
+         C9 = "C9 Ave. (C)",
+         C10 = "C10 Ave. (C)",
+         CTR1 = "Cooling bath Ave. (C)" 
+  ) %>%
+  mutate(
+    Time = ymd_hms(Time) + hours(1),
+    CTR2 = CTR1 #duplizieren
+  )
+
+
+
+# Filter (start- and end- point)
+temp <- temp %>% filter(Time >= ymd_hms("2025-11-19 10:37:08")) #define starting point 
+
+end_times <- list(
+  C1  = ymd_hms("2025-11-19 11:42:23"), # there is still a hick!
+  C2  = ymd_hms("2025-11-19 14:40:57"),
+  C3 = ymd_hms("2025-11-19 14:39:59"), 
+  C9 = ymd_hms("2025-11-19 14:38:36"),
+  C10 = ymd_hms("2025-11-19 13:37:22")
+)
+
+# Trim (change to Na and not delete)
+# Trim
+temp <- temp %>%
+  mutate(
+    across(
+      all_of(names(end_times)),
+      ~ ifelse(Time > end_times[[cur_column()]], NA_real_, .)
+    )
+  )
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_48h_19_11 <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+```
+
+
+## 48h 2025-11-19 cooling bath
+
+```{r}
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/1W_48h_cooling_bath.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         CTR = "Cooling bath Ave. (C)"
+)%>%
+  mutate(Time = ymd_hms(Time)+hours(1)) # Add two hours
+
+temp <- temp %>% 
+  filter(Time >= ymd_hms("2025-11-19 10:37:08") & 
+         Time <= ymd_hms("2025-11-21 16:33:21"))
+
+# Wasser ist aus gegangen ab 2025-11-20 15:10:00 deswegen rausschneiden
+temp <- temp %>%
+  mutate(CTR = ifelse(Time >= ymd_hms("2025-11-20 15:10:27") & 
+                     Time <= ymd_hms("2025-11-21 15:26:36"), 
+                     NA_real_, CTR))
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  # Hier wird der Bereich festgelegt
+  coord_cartesian(ylim = c(25, 29)) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_48h_19_11_Cool <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+```
+
+
+## 6h 2025-11-25
+
+```{r}
+# Read in Data
+
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/2W_6h.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         C1 = "C1 Ave. (C)",
+         C2 = "C2 Ave. (C)",
+         C3 = "C3 Ave. (C)",
+         C9 = "C9 Ave. (C)",
+         C10 = "C10 Ave. (C)",
+         CTR1 = "Cooling bath Ave. (C)" 
+  ) %>%
+  mutate(
+    Time = ymd_hms(Time) + hours(1),
+    CTR2 = CTR1 #duplizieren
+  )
+
+# Filter (start- and end- point)
+temp <- temp %>% filter(Time >= ymd_hms("2025-11-25 14:07:22")) #define starting point 
+
+end_times <- list(
+  C1  = ymd_hms("2025-11-25 15:11:33"), 
+  C2  = ymd_hms("2025-11-25 18:10:39"),
+  C3 = ymd_hms("2025-11-25 18:09:38"), 
+  C9 = ymd_hms("2025-11-25 18:08:38"),
+  C10 = ymd_hms("2025-11-25 17:07:39")
+)
+
+# Trim (change to Na and not delete)
+# Trim
+temp <- temp %>%
+  mutate(
+    across(
+      all_of(names(end_times)),
+      ~ ifelse(Time > end_times[[cur_column()]], NA_real_, .)
+    )
+  )
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_6h_25_11 <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+
+```
+
+
+## 6h 2025-11-25 cooling bath
+```{r}
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/2W_6h_cooling_bath.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         CTR = "Cooling bath Ave. (C)"
+)%>%
+  mutate(Time = ymd_hms(Time)+hours(1)) # Add two hours
+
+temp <- temp %>% 
+  filter(Time >= ymd_hms("2025-11-25 14:07:22") & 
+         Time <= ymd_hms("2025-11-27 19:30:21"))
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  # Hier wird der Bereich festgelegt
+  coord_cartesian(ylim = c(25, 29)) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_6h_25_11_Cool <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+```
+
+## 54h 2025-11-26
+
+```{r}
+# Read in Data
+
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/2W_54h.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         C1 = "C1 Ave. (C)",
+         C2 = "C2 Ave. (C)",
+         C3 = "C3 Ave. (C)",
+         C9 = "C9 Ave. (C)",
+         C10 = "C10 Ave. (C)",
+         CTR1 = "Cooling bath Ave. (C)" 
+  ) %>%
+  mutate(
+    Time = ymd_hms(Time) + hours(1),
+    CTR2 = CTR1 #duplizieren
+  )
+# Filter (start- and end- point)
+temp <- temp %>% filter(Time >= ymd_hms("2025-11-26 15:49:25")) #define starting point 
+
+end_times <- list(
+  C1  = ymd_hms("2025-11-26 16:54:29"), 
+  C2  = ymd_hms("2025-11-26 19:53:08"),
+  C3 = ymd_hms("2025-11-26 19:52:24"), 
+  C9 = ymd_hms("2025-11-26 19:49:56"),
+  C10 = ymd_hms("2025-11-26 18:48:44")
+)
+
+# Trim (change to Na and not delete)
+temp <- temp %>%
+  mutate(
+    across(
+      all_of(names(end_times)),
+      ~ ifelse(Time > end_times[[cur_column()]], NA_real_, .)
+    )
+  )
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_54h_26_11 <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+```
+
+
+## 54h 2025-11-26 cooling bath
+```{r}
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/2W_54h_cooling_bath.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         CTR = "Cooling bath Ave. (C)"
+)%>%
+  mutate(Time = ymd_hms(Time)+hours(1)) # Add two hours
+
+temp <- temp %>% 
+  filter(Time >= ymd_hms("2025-11-26 15:49:25") & 
+         Time <= ymd_hms("2025-11-28 20:30:00"))
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  # Hier wird der Bereich festgelegt
+  coord_cartesian(ylim = c(25, 29)) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_54h_26_11_Cool <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+```
+
+## 1h 2025-12-01
+
+```{r}
+# Read in Data
+
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/3W_1h.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         C1 = "C1 Ave. (C)",
+         C2 = "C2 Ave. (C)",
+         C3 = "C3 Ave. (C)",
+         C9 = "C9 Ave. (C)",
+         C10 = "C10 Ave. (C)",
+         CTR1 = "Cooling bath Ave. (C)" 
+  ) %>%
+  mutate(
+    Time = ymd_hms(Time) + hours(1),
+    CTR2 = CTR1 #duplizieren
+  )
+
+# Filter (start- and end- point)
+temp <- temp %>% filter(Time >= ymd_hms("2025-12-01 10:13:30")) #define starting point 
+
+end_times <- list(
+  C1  = ymd_hms("2025-12-01 11:16:59"), 
+  C2  = ymd_hms("2025-12-01 14:16:34"),
+  C3 = ymd_hms("2025-12-01 14:15:41"), 
+  C9 = ymd_hms("2025-12-01 14:14:36"),
+  C10 = ymd_hms("2025-12-01 13:13:17")
+)
+
+# Trim (change to Na and not delete)
+temp <- temp %>%
+  mutate(
+    across(
+      all_of(names(end_times)),
+      ~ ifelse(Time > end_times[[cur_column()]], NA_real_, .)
+    )
+  )
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_1h_01_12 <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+```
+
+## 1h 2025-12-01 cooling bath
+
+```{r}
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/3W_1h_cooling_bath.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         CTR = "Cooling bath Ave. (C)"
+)%>%
+  mutate(Time = ymd_hms(Time)+hours(1)) # Add hours
+
+temp <- temp %>% 
+  filter(Time >= ymd_hms("2025-12-01 10:13:30") & 
+         Time <= ymd_hms("2025-12-03 16:33:00"))
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  # Hier wird der Bereich festgelegt
+  coord_cartesian(ylim = c(25, 29)) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_1h_01_12_Cool <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+```
+
+
+## 24h 2025-12-02
+
+```{r}
+# Read in Data
+
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/3W_24h.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         C1 = "C1 Ave. (C)",
+         C2 = "C2 Ave. (C)",
+         C3 = "C3 Ave. (C)",
+         C9 = "C9 Ave. (C)",
+         C10 = "C10 Ave. (C)",
+         CTR1 = "Cooling bath Ave. (C)" 
+  ) %>%
+  mutate(
+    Time = ymd_hms(Time) + hours(1),
+    CTR2 = CTR1 #duplizieren
+  )
+
+# Filter (start- and end- point)
+temp <- temp %>% filter(Time >= ymd_hms("2025-12-02 10:31:42")) #define starting point 
+
+end_times <- list(
+  C1  = ymd_hms("2025-12-02 11:34:47"), 
+  C2  = ymd_hms("2025-12-02 14:34:12"),
+  C3 = ymd_hms("2025-12-02 14:33:11"), 
+  C9 = ymd_hms("2025-12-02 14:32:02"),
+  C10 = ymd_hms("2025-12-02 13:52:00")
+)
+
+# Trim (change to Na and not delete)
+temp <- temp %>%
+  mutate(
+    across(
+      all_of(names(end_times)),
+      ~ ifelse(Time > end_times[[cur_column()]], NA_real_, .)
+    )
+  )
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_24h_02_12 <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+
+# Ich weiss nicht was der kleine Ausreisser bei C10 is am Anfang (kaum eine Minute)
+```
+
+
+## 24h 2025-12-02 cooling bath
+
+```{r}
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/3W_24h_cooling_bath.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         CTR = "Cooling bath Ave. (C)"
+)%>%
+  mutate(Time = ymd_hms(Time)+hours(1)) # Add hours
+
+temp <- temp %>% 
+  filter(Time >= ymd_hms("2025-12-02 10:31:42") & 
+         Time <= ymd_hms("2025-12-04 16:33:00"))
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  # Hier wird der Bereich festgelegt
+  coord_cartesian(ylim = c(25, 29)) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_24h_02_12_Cool <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+```
+
+
+## 30h 2025-12-09
+
+```{r}
+# Read in Data
+
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/4W_30h.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         C1 = "C1 Ave. (C)",
+         C2 = "C2 Ave. (C)",
+         C3 = "C3 Ave. (C)",
+         C9 = "C9 Ave. (C)",
+         C10 = "C10 Ave. (C)",
+         CTR1 = "Cooling bath Ave. (C)" 
+  ) %>%
+  mutate(
+    Time = ymd_hms(Time) + hours(1),
+    CTR2 = CTR1 #duplizieren
+  )
+
+# Filter (start- and end- point)
+temp <- temp %>% filter(Time >= ymd_hms("2025-12-09 14:03:50")) #define starting point 
+
+end_times <- list(
+  C1  = ymd_hms("2025-12-09 15:19:00"), 
+  C2  = ymd_hms("2025-12-09 18:07:18"),
+  C3 = ymd_hms("2025-12-09 18:06:12"), 
+  C9 = ymd_hms("2025-12-09 18:05:13"),
+  C10 = ymd_hms("2025-12-09 17:04:27")
+)
+
+# What happened here IDK !!! C10 
+temp <- temp %>%
+  mutate(C10 = ifelse(Time >= ymd_hms("2025-12-09 15:08:07") & 
+                     Time <= ymd_hms("2025-12-09 16:23:23"), 
+                     NA_real_, C10))
+
+# Trim (change to Na and not delete)
+temp <- temp %>%
+  mutate(
+    across(
+      all_of(names(end_times)),
+      ~ ifelse(Time > end_times[[cur_column()]], NA_real_, .)
+    )
+  )
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_30h_09_12 <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+
+# What happened here IDK !!! C10 
+```
+
+
+## 30h 2025-12-09 cooling bath
+
+```{r}
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/4W_30h_cooling_bath.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         CTR = "Cooling bath Ave. (C)"
+)%>%
+  mutate(Time = ymd_hms(Time)+hours(1)) # Add hours
+
+temp <- temp %>% 
+  filter(Time >= ymd_hms("2025-12-09 14:03:50") & 
+         Time <= ymd_hms("2025-12-11 19:22:03"))
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  # Hier wird der Bereich festgelegt
+  coord_cartesian(ylim = c(25, 29)) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_30h_09_12_Cool <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+```
+
+
+## 24h C3 2025-12-16
+
+```{r}
+# Read in Data
+
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/5W_24h_C3.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         C1 = "C1 Ave. (C)",
+         C2 = "C2 Ave. (C)",
+         C3 = "C3 Ave. (C)",
+         C9 = "C9 Ave. (C)",
+         C10 = "C10 Ave. (C)",
+         CTR1 = "Cooling bath Ave. (C)" 
+  ) %>%
+  mutate(
+    Time = ymd_hms(Time) + hours(1),
+    CTR2 = CTR1 #duplizieren
+  )
+
+# Filter (start- and end- point)
+temp <- temp %>% filter(Time >= ymd_hms("2025-12-16 10:33:10")) #define starting point 
+
+end_times <- list(
+  C1  = ymd_hms("2025-12-16 11:52:15"), 
+  C2  = ymd_hms("2025-12-16 14:51:00"),
+  C3 = ymd_hms("2025-12-16 14:49:57"), 
+  C9 = ymd_hms("2025-12-16 14:47:45"),
+  C10 = ymd_hms("2025-12-16 13:57:40")
+)
+
+# What happened here IDK !!! C10 
+temp <- temp %>%
+  mutate(C10 = ifelse(Time >= ymd_hms("2025-12-16 10:33:10") & 
+                     Time <= ymd_hms("2025-12-16 10:47:51"), 
+                     NA_real_, C10))
+
+# Trim (change to Na and not delete)
+temp <- temp %>%
+  mutate(
+    across(
+      all_of(names(end_times)),
+      ~ ifelse(Time > end_times[[cur_column()]], NA_real_, .)
+    )
+  )
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_24h_C3_16_12 <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+
+# I moved the C10 
+```
+
+
+## 24h C3 2025-12-16 cooling bath
+
+```{r}
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/5W_24h_C3_cooling_bath.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         CTR = "Cooling bath Ave. (C)"
+)%>%
+  mutate(Time = ymd_hms(Time)+hours(1)) # Add hours
+
+temp <- temp %>% 
+  filter(Time >= ymd_hms("2025-12-16 10:33:10") & 
+         Time <= ymd_hms("2025-12-18 15:33:30"))
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  # Hier wird der Bereich festgelegt
+  coord_cartesian(ylim = c(25, 29)) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_24h_C3_16_12_Cool <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+```
+
+#add
+# add
+#   add
+#    add
+
+## 48h 2026-01-07
+
+```{r}
+# Read in Data
+
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/8W_48h.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         C1 = "C1 Ave. (C)",
+         C2 = "C2 Ave. (C)",
+         C3 = "C3 Ave. (C)",
+         C9 = "C9 Ave. (C)",
+         C10 = "C10 Ave. (C)",
+         CTR1 = "Cooling bath Ave. (C)" 
+  ) %>%
+  mutate(
+    Time = ymd_hms(Time) + hours(1),
+    CTR2 = CTR1 #duplizieren
+  )
+
+# Filter (start- and end- point)
+temp <- temp %>% filter(Time >= ymd_hms("2026-01-07 10:39:02")) #define starting point 
+
+end_times <- list(
+  C1  = ymd_hms("2026-01-02 15:27:31"), 
+  C2  = ymd_hms("2026-01-02 18:26:48"),
+  C3 = ymd_hms("2026-01-02 18:26:04"), 
+  C9 = ymd_hms("2026-01-02 18:25:30"),
+  C10 = ymd_hms("2026-01-02 17:24:38")
+)
+
+# Trim (change to Na and not delete)
+temp <- temp %>%
+  mutate(
+    across(
+      all_of(names(end_times)),
+      ~ ifelse(Time > end_times[[cur_column()]], NA_real_, .)
+    )
+  )
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_48h_07_01 <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+```
+
+## 48h 2026-01-07 cooling bath
+
+```{r}
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/8W_48h_cooling_bath.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         CTR = "Cooling bath Ave. (C)"
+)%>%
+  mutate(Time = ymd_hms(Time)+hours(1)) # Add hours
+
+temp <- temp %>% 
+  filter(Time >= ymd_hms("2026-01-07 10:39:02") & 
+         Time <= ymd_hms("2026-01-09 15:33:30"))
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  # Hier wird der Bereich festgelegt
+  coord_cartesian(ylim = c(25, 29)) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_48h_07_01_Cool <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+```
+
+
+## 30h 2026-01-13
+
+```{r}
+# Read in Data
+
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/6W_30h.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         C1 = "C1 Ave. (C)",
+         C2 = "C2 Ave. (C)",
+         C3 = "C3 Ave. (C)",
+         C9 = "C9 Ave. (C)",
+         C10 = "C10 Ave. (C)",
+         CTR1 = "Cooling bath Ave. (C)" 
+  ) %>%
+  mutate(
+    Time = ymd_hms(Time) + hours(1),
+    CTR2 = CTR1 #duplizieren
+  )
+
+# Filter (start- and end- point)
+temp <- temp %>% filter(Time >= ymd_hms("2026-01-13 14:20:15")) #define starting point 
+
+end_times <- list(
+  C1  = ymd_hms("2026-01-13 15:27:31"), 
+  C2  = ymd_hms("2026-01-13 18:26:48"),
+  C3 = ymd_hms("2026-01-13 18:26:04"), 
+  C9 = ymd_hms("2026-01-13 18:25:30"),
+  C10 = ymd_hms("2026-01-13 17:24:38")
+)
+
+# Wasser gespritzt auf Pico loggers 
+
+temp <- temp %>%
+  mutate(
+    # C10 Korrektur
+    C10 = ifelse(Time >= ymd_hms("2026-01-13 15:32:04") & 
+                 Time <= ymd_hms("2026-01-13 15:58:36"), NA_real_, C10),
+    
+    # C9 Korrektur
+    C9  = ifelse(Time >= ymd_hms("2026-01-13 15:28:14") & 
+                 Time <= ymd_hms("2026-01-13 15:51:12"), NA_real_, C9),
+    
+    # C3 Korrektur
+    C3  = ifelse(Time >= ymd_hms("2026-01-13 15:28:24") & 
+                 Time <= ymd_hms("2026-01-13 15:57:33"), NA_real_, C3),
+    
+    # C2 Korrektur
+    C2  = ifelse(Time >= ymd_hms("2026-01-13 15:28:17") & 
+                 Time <= ymd_hms("2026-01-13 15:49:09"), NA_real_, C2),
+    
+    # CTR1 Korrektur
+    CTR1 = ifelse(Time >= ymd_hms("2026-01-13 15:28:21") &
+                  Time <= ymd_hms("2026-01-13 15:52:13"), NA_real_, CTR1),
+    
+    #CTR2 Korrektur
+    CTR2 = ifelse(Time >= ymd_hms("2026-01-13 15:28:21") &
+                  Time <= ymd_hms("2026-01-13 15:52:13"), NA_real_, CTR2)
+  )
+
+# Trim (change to Na and not delete)
+temp <- temp %>%
+  mutate(
+    across(
+      all_of(names(end_times)),
+      ~ ifelse(Time > end_times[[cur_column()]], NA_real_, .)
+    )
+  )
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_30h_13_01 <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+```
+
+
+## 30h 2026-01-13 cooling bath
+
+```{r}
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/6W_30h_cooling_bath.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         CTR = "Cooling bath Ave. (C)"
+)%>%
+  mutate(Time = ymd_hms(Time)+hours(1)) # Add hours
+
+temp <- temp %>% 
+  filter(Time >= ymd_hms("2026-01-13 14:20:15") & 
+         Time <= ymd_hms("2026-01-15 19:33:30"))
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  # Hier wird der Bereich festgelegt
+  coord_cartesian(ylim = c(25, 29)) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_30h_13_01_Cool <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+```
+
+
+## 54h 2026-01-14
+
+```{r}
+# Read in Data
+
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/6W_54h.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         C1 = "C1 Ave. (C)",
+         C2 = "C2 Ave. (C)",
+         C3 = "C3 Ave. (C)",
+         C9 = "C9 Ave. (C)",
+         C10 = "C10 Ave. (C)",
+         CTR1 = "Cooling bath Ave. (C)" 
+  ) %>%
+  mutate(
+    Time = ymd_hms(Time) + hours(1),
+    CTR2 = CTR1 #duplizieren
+  )
+
+# Filter (start- and end- point)
+temp <- temp %>% filter(Time >= ymd_hms("2026-01-14 14:25:05")) #define starting point 
+
+end_times <- list(
+  C1  = ymd_hms("2026-01-14 15:31:30"), 
+  C2  = ymd_hms("2026-01-14 18:32:08"),
+  C3 = ymd_hms("2026-01-14 18:31:13"), 
+  C9 = ymd_hms("2026-01-14 18:30:23"),
+  C10 = ymd_hms("2026-01-14 17:28:27")
+)
+
+       
+temp <- temp %>%
+  mutate(C10 = ifelse(Time >= ymd_hms ("2026-01-14 14:29:26") &
+                        Time <= ymd_hms("2026-01-14 14:29:37"),
+                      NA_real_, C10))
+    
+# Trim (change to Na and not delete)
+temp <- temp %>%
+  mutate(
+    across(
+      all_of(names(end_times)),
+      ~ ifelse(Time > end_times[[cur_column()]], NA_real_, .)
+    )
+  )
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_54h_14_01 <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+```
+
+
+## 54h 2026-01-14 cooling bath
+
+```{r}
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/6W_54h_cooling_bath.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         CTR = "Cooling bath Ave. (C)"
+)%>%
+  mutate(Time = ymd_hms(Time)+hours(1)) # Add hours
+
+temp <- temp %>% 
+  filter(Time >= ymd_hms("2026-01-14 14:25:05") & 
+         Time <= ymd_hms("2026-01-16 19:14:30"))
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  # Hier wird der Bereich festgelegt
+  coord_cartesian(ylim = c(25, 29)) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_54h_14_01_Cool <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+```
+
+## 6h 2026-01-19
+
+```{r}
+# Read in Data
+
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/7W_6h.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         C1 = "C1 Ave. (C)",
+         C2 = "C2 Ave. (C)",
+         C3 = "C3 Ave. (C)",
+         C9 = "C9 Ave. (C)",
+         C10 = "C10 Ave. (C)",
+         CTR1 = "Cooling bath Ave. (C)" 
+  ) %>%
+  mutate(
+    Time = ymd_hms(Time) + hours(1),
+    CTR2 = CTR1 #duplizieren
+  )
+
+# Filter (start- and end- point)
+temp <- temp %>% filter(Time >= ymd_hms("2026-01-19 13:58:21")) #define starting point 
+
+end_times <- list(
+  C1  = ymd_hms("2026-01-19 15:00:56"), 
+  C2  = ymd_hms("2026-01-19 18:01:04"),
+  C3 = ymd_hms("2026-01-19 18:00:00"), 
+  C9 = ymd_hms("2026-01-19 17:59:23"),
+  C10 = ymd_hms("2026-01-19 16:57:55")
+)
+    
+# Trim (change to Na and not delete)
+temp <- temp %>%
+  mutate(
+    across(
+      all_of(names(end_times)),
+      ~ ifelse(Time > end_times[[cur_column()]], NA_real_, .)
+    )
+  )
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_6h_19_01 <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+```
+
+
+## 6h 2026-01-19 cooling bath
+
+```{r}
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/7W_6h_cooling_bath.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         CTR = "Cooling bath Ave. (C)"
+)%>%
+  mutate(Time = ymd_hms(Time)+hours(1)) # Add hours
+
+temp <- temp %>% 
+  filter(Time >= ymd_hms("2026-01-19 13:58:21") & 
+         Time <= ymd_hms("2026-01-21 19:16:17"))
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  # Hier wird der Bereich festgelegt
+  coord_cartesian(ylim = c(25, 29)) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_6h_19_01_Cool <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+```
+
+
+## 24h 2026-01-20
+
+```{r}
+# Read in Data
+
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/7W_24h.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         C1 = "C1 Ave. (C)",
+         C2 = "C2 Ave. (C)",
+         C3 = "C3 Ave. (C)",
+         C9 = "C9 Ave. (C)",
+         C10 = "C10 Ave. (C)",
+         CTR1 = "Cooling bath Ave. (C)" 
+  ) %>%
+  mutate(
+    Time = ymd_hms(Time) + hours(1),
+    CTR2 = CTR1 #duplizieren
+  )
+
+# Filter (start- and end- point)
+temp <- temp %>% filter(Time >= ymd_hms("2026-01-20 10:12:32")) #define starting point 
+
+end_times <- list(
+  C1  = ymd_hms("2026-01-20 11:14:55"), 
+  C2  = ymd_hms("2026-01-20 14:15:04"),
+  C3 = ymd_hms("2026-01-20 14:14:32"), 
+  C9 = ymd_hms("2026-01-20 14:13:43"),
+  C10 = ymd_hms("2026-01-20 13:12:15")
+)
+    
+# Trim (change to Na and not delete)
+temp <- temp %>%
+  mutate(
+    across(
+      all_of(names(end_times)),
+      ~ ifelse(Time > end_times[[cur_column()]], NA_real_, .)
+    )
+  )
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_24h_20_01 <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+```
+
+## 24h 2026-01-20 cooling bath
+
+```{r}
+temp <- read_csv("/Users/joelle/Desktop/University/MSc Thesis/Data/Pico_csv/7W_24h_cooling_bath.csv")
+
+temp <- temp %>%
+  rename(Time = "...1",
+         CTR = "Cooling bath Ave. (C)"
+)%>%
+  mutate(Time = ymd_hms(Time)+hours(1)) # Add hours
+
+temp <- temp %>% 
+  filter(Time >= ymd_hms("2026-01-20 10:12:32") & 
+         Time <= ymd_hms("2026-01-22 15:32:17"))
+
+# herausschneiden
+temp <- temp %>%
+  mutate(CTR = ifelse(Time >= ymd_hms("2026-01-21 19:05:09") & 
+                     Time <= ymd_hms("2026-01-22 12:08:05"), 
+                     NA_real_, CTR))
+
+## Long format --> always better
+temp_long <- temp %>%
+  dplyr::select(Time, dplyr::starts_with("C")) %>%
+  tidyr::pivot_longer(cols = -Time, names_to = "Channel", values_to = "Temp_C") %>%
+  as.data.frame()
+
+## One plot with all channels
+ggplot(temp_long, aes(x = Time, y = Temp_C, colour = Channel, group = Channel)) +
+  geom_line(na.rm = TRUE, linewidth = 2) +
+  # Hier wird der Bereich festgelegt
+  coord_cartesian(ylim = c(25, 29)) +
+  labs(x = "Time", y = "Temperature (°C)", colour = "Channel") +
+  theme_bw()
+
+## Summary 
+summary_24h_20_01_Cool <- temp_long %>% group_by(Channel) %>% 
+  summarise(mean = mean(Temp_C, na.rm=T),
+            sd = sd(Temp_C, na.rm = T), 
+            min = min(Temp_C, na.rm = T), 
+            max = max(Temp_C, na.rm = T), 
+            range = max - min)
+```
+
+
+# merge all summary_data with d_excel
+
+
+```{r}
+# Load data
+d_excel <- read_excel("/Users/joelle/Desktop/University/MSc Thesis/Data/full_data_entry_zebrafish_TDT.xlsx")
+
+## Build a single summary table with dates
+sum_all <- dplyr::bind_rows(
+  summary_1h_17_11 %>%
+    dplyr::mutate(Date = as.Date("2025-11-17"), Life_stage = "1h"),
+  summary_48h_19_11 %>%
+    dplyr::mutate(Date = as.Date("2025-11-19"), Life_stage = "48h"),
+  summary_6h_25_11 %>%
+    dplyr::mutate(Date = as.Date("2025-11-25"), Life_stage = "6h"),
+  summary_54h_26_11 %>%
+    dplyr::mutate(Date = as.Date("2025-11-26"), Life_stage = "54h"),
+  summary_1h_01_12 %>%
+    dplyr::mutate(Date = as.Date("2025-12-01"), Life_stage = "1h"),
+  summary_24h_02_12 %>%
+    dplyr::mutate(Date = as.Date("2025-12-02"), Life_stage = "24h"),
+  summary_30h_09_12 %>%
+    dplyr::mutate(Date = as.Date("2025-12-09"), Life_stage = "30h"),
+  summary_24h_C3_16_12 %>%
+    dplyr::mutate(Date = as.Date("2025-12-16"), Life_stage = "24h"),
+  summary_30h_13_01 %>%
+    dplyr::mutate(Date = as.Date("2026-01-13"), Life_stage = "30h"),
+  summary_54h_14_01 %>%
+    dplyr::mutate(Date = as.Date("2026-01-14"), Life_stage = "54h"),
+  summary_6h_19_01 %>%
+    dplyr::mutate(Date = as.Date("2026-01-19"), Life_stage = "6h"),
+  summary_24h_20_01 %>%
+    dplyr::mutate(Date = as.Date("2026-01-20"), Life_stage = "24h")
+  #summary_48h_07_01 %>%
+  #dplyr::mutate(Date = as.Date("2026-01-07"), Life_stage = "48h")
+) %>%
+  dplyr::transmute(
+    Date,
+    Life_stage,
+    Channel,
+    assay_temp    = mean,
+    assay_temp_sd = sd
+  )
+
+# Merge mit deinem neuen Datensatz
+d_all <- d_excel %>%
+  dplyr::mutate(
+    Date = as.Date(Date_experiment),
+    
+    # SCHRITT 1: Die Logik für den Channel-Namen anpassen
+    Channel = case_when(
+      # Regel 1: Wenn das Sample mit "CTR" anfängt, übernimm es einfach 1:1
+      grepl("^CTR", Sample) ~ as.character(Sample),
+      
+      # Regel 2: Deine bisherige Logik für A1, B1 -> C1
+      # Wir nehmen die Zahl (löschen den ersten Buchstaben) und hängen "C" davor
+      TRUE ~ paste0("C", sub("^[A-Z]", "", Sample))
+    )
+  ) %>%
+  # SCHRITT 2: Join (R findet jetzt C1... UND CTR1/CTR2 in sum_all)
+  dplyr::left_join(sum_all, by = c("Date", "Life_stage", "Channel")) %>%
+  
+  # Aufräumen
+  dplyr::select(-Date)
+
+```
+
+
+```{r}
+d_plot <- d_all %>%
+  # Wichtige Spalten in Zahlen umwandeln (Na wird zu NA)
+  mutate(across(c(N_total, Mortality_day_1_afternoon), as.numeric)) %>%
+  # Überlebensrate berechnen (N_total minus die Toten)
+  mutate(survival_rate = (N_total - replace_na(Mortality_day_1_afternoon, 0)) / N_total) %>%
+  # Nur sinnvolle Daten behalten
+  filter(!is.na(survival_rate))
+
+
+ggplot(d_plot, aes(x = Temperature_assay, y = survival_rate, color = as.factor(Duration_exposure_minutes))) +
+  # Datenpunkte einzeichnen
+  geom_jitter(width = 0.2, height = 0.05, alpha = 0.6) + 
+  # Eine S-Kurve (logistische Regression) für jeden Zeit-Typ hinzufügen
+  geom_smooth(method = "glm", method.args = list(family = "binomial"), se = FALSE) +
+  # Achsen formatieren
+  scale_y_continuous(labels = scales::percent, limits = c(0, 1.1)) +
+  labs(
+    title = "Thermal Death Time (TDT) Analysis",
+    subtitle = "Survival by Temperature and Exposure Duration",
+    x = "Assay Temperature (°C)",
+    y = "Survival Rate (%)",
+    color = "Exposure (min)"
+  ) +
+  theme_minimal()
+```
+
+# Plotting whole data
+## traditional Method
+```{r}
+# Wir bereiten die Daten für die Statistik vor
+d_analysis <- d_all %>%
+  filter(Exclude == "no") %>%
+  mutate(
+    # Überlebensdaten berechnen
+    n_total   = N_total,
+    n_dead    = rowSums(across(matches("^Mortality_day_\\d+_(morning|afternoon)$")), na.rm = TRUE),
+    n_surv    = n_total - n_dead,
+    survival  = n_surv / n_total,
+    
+    # WICHTIG: Hier nutzen wir deine gemessene Temperatur!
+    # Wir runden sie auf 1 Nachkommastelle für die Gruppierung im Plot
+    assay_temp_group = round(assay_temp, 1)
+  )
+
+# Falls du nur EIN bestimmtes Stadium plotten willst, aktiviere diese Zeile:
+# d_analysis <- d_analysis %>% filter(Life_stage == "24h")
+
+# Die Modelle rechnen
+mods <- d_analysis %>% 
+  nest(data = -c(Life_stage, assay_temp_group)) %>% 
+  mutate(
+    model = purrr::map(data, ~ glm(
+      cbind(n_surv, n_dead) ~ Duration_exposure_hours, 
+      family = binomial, data = .x))
+  )
+
+# Vorhersagen für die Kurven generieren
+pred_grid <- mods %>% 
+  mutate(
+    newdata = purrr::map(data, ~ data.frame(
+      Duration_exposure_hours = seq(0, max(d_analysis$Duration_exposure_hours, na.rm=T), length.out = 100)))
+  ) %>% 
+  mutate(
+    preds = purrr::map2(model, newdata, ~ {
+      preds <- predict(.x, .y, type = "link", se.fit = TRUE)
+      .y %>% mutate(
+          fit_link = preds$fit,
+          se_link  = preds$se.fit,
+          lower    = plogis(fit_link - 1.96 * se_link),
+          upper    = plogis(fit_link + 1.96 * se_link),
+          pred_survival = plogis(fit_link)
+        )
+    })
+  ) %>% 
+  tidyr::unnest(preds)
+```
+
+
+
